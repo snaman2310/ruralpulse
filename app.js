@@ -201,7 +201,7 @@
 
   const FAQS = [
     { id: 'q1', q: 'How do I get my ₹10?', k: 'payment upi money reward payout credited',
-      a: 'A reviewer checks the photo. If it passes the checks on the capture screen, ₹10 is sent to your UPI ID automatically. Most reviews finish within 2 working days.' },
+      a: 'A reviewer checks the photo and an approval adds ₹10 to your reward ledger. Set a sample UPI ID in Earnings to preview payout setup. This prototype does not initiate payments.' },
     { id: 'q2', q: 'Why was my photo rejected?', k: 'reject reason blur lighting duplicate resubmit fix',
       a: 'Open the photo in History — the reason is shown at the top. You can then tap "Fix and resubmit", correct the problem and send a new photo. The rejected photo is never paid for.' },
     { id: 'q3', q: 'What makes a photo good enough?', k: 'quality rules light sharp complete daylight',
@@ -211,7 +211,7 @@
     { id: 'q5', q: 'Can I photograph a private house?', k: 'privacy private home consent publish dataset gps',
       a: 'Public buildings are fine. For a private home, get the owner permission and turn on the "private property" flag so the reviewer can decide. Photos and GPS coordinates may be published in an open dataset.' },
     { id: 'q6', q: 'How do I change my UPI ID?', k: 'upi change bank account money payout',
-      a: 'Open Earnings, tap "Change UPI ID" and confirm with your 4-digit PIN. The new ID is marked "Re-verification needed" until the first payout lands in it.' }
+      a: 'Open Earnings and choose Add UPI ID or Change UPI ID. You can submit photos with or without payment details.' }
   ];
 
   const REJECT_REASONS = [
@@ -321,8 +321,92 @@
   /* ==================================================================
      4. STORE
      ================================================================== */
-  const STORE_KEY = 'ruralpulse.v1';
+  const STORE_KEY = 'ruralpulse_contributor_v1';
+  const ACTIVE_PROFILE_KEY = STORE_KEY + '.active';
+  const DEMO_OTP = '123456';
+  let activeProfile = null;
+  function profileKey(slot) { return slot === 'legacy' ? STORE_KEY : STORE_KEY + '.' + slot; }
   let DB = null;
+
+  /* --- Reviewer sync API (RuralPulse-Reviewer) ------------------------- */
+  const REVIEW_API_BASE = (function(){
+    try { return localStorage.getItem('rp.reviewApiBase') || 'http://localhost:8787'; } catch(e){ return 'http://localhost:8787'; }
+  })();
+  let reviewSSE = null;
+
+  function reviewApiUrl(p){ return REVIEW_API_BASE.replace(/\/$/, '') + p; }
+
+  function contributorPayload(){
+    const u = (DB && DB.user) ? DB.user : {};
+    return { name: u.name || '', phone: u.phone || '', upi: u.upi || '', agentId: u.agentId || '', village: u.village || '', district: u.district || '', state: u.state || '' };
+  }
+
+  async function pushSubmissionToReview(sub){
+    if (!sub || !sub.id) return false;
+    const body = { submission: Object.assign({}, sub, { contributor: contributorPayload() }) };
+    try {
+      const res = await fetch(reviewApiUrl('/api/submissions'), {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
+      });
+      return res.ok;
+    } catch(e){ return false; }
+  }
+
+  function mergeReviewUpdate(local, remote){
+    if (!local || !remote) return false;
+    let changed = false;
+    const fields = ['status','reviewedAt','rejectReason','rejectNote','flagReason','flaggedBy','assignedTo','flagHistory','decisionLog','payout'];
+    fields.forEach(f => {
+      if (typeof remote[f] === 'undefined') return;
+      const a = JSON.stringify(local[f]);
+      const b = JSON.stringify(remote[f]);
+      if (a !== b) { local[f] = remote[f]; changed = true; }
+    });
+    // if approved, ensure payout reflected (stats derive from approved status)
+    if (remote.status === 'approved' && local.status !== 'approved') { local.status = 'approved'; changed = true; }
+    return changed;
+  }
+
+  async function pullReviewUpdates(silent){
+    try {
+      const profile = DB;
+      if (!profile.user.onboarded || !isOnline()) return false;
+      const res = await fetch(reviewApiUrl('/api/submissions'), { cache: 'no-store' });
+      if (!res.ok) return false;
+      const data = await res.json();
+      if (DB !== profile) return false;
+      const list = (data && data.submissions) ? data.submissions : [];
+      const byId = {};
+      list.forEach(s => { if (s && s.id) byId[s.id] = s; });
+      let changed = false;
+      (DB.submissions || []).forEach(local => {
+        const remote = byId[local.id];
+        if (remote && mergeReviewUpdate(local, remote)) changed = true;
+      });
+      if (changed) {
+        save();
+        if (!silent) toast('Review updates synced from reviewer desk.');
+        if (typeof renderHome === 'function' && current === 'scr-home') renderHome();
+        if (typeof renderHistory === 'function' && current === 'scr-history') renderHistory();
+        if (typeof renderEarnings === 'function' && current === 'scr-earnings') renderEarnings();
+      }
+      return true;
+    } catch(e){
+      if (!silent) console.warn('Review API unavailable', e);
+      return false;
+    }
+  }
+
+  function connectReviewStream(){
+    try {
+      if (reviewSSE) { try { reviewSSE.close(); } catch(_){} reviewSSE = null; }
+      if (typeof EventSource === 'undefined') return;
+      reviewSSE = new EventSource(reviewApiUrl('/api/stream'));
+      reviewSSE.addEventListener('submissions', () => pullReviewUpdates(true));
+      reviewSSE.addEventListener('ready', () => pullReviewUpdates(true));
+      reviewSSE.onerror = () => { /* browser will retry */ };
+    } catch(e){ /* ignore */ }
+  }
 
   function blankStore() {
     return {
@@ -333,7 +417,7 @@
         lang: 'en-IN', upi: '', upiVerified: false, upiNeedsCheck: false,
         agentId: '', onboarded: false
       },
-      settings: { theme: 'light', simulateOffline: false, tourSeen: false },
+      settings: { simulateOffline: false, tourSeen: false },
       target: 250,
       submissions: [],
       log: [],
@@ -343,16 +427,16 @@
 
   function save() {
     try {
-      localStorage.setItem(STORE_KEY, JSON.stringify(DB));
+      if (activeProfile) localStorage.setItem(profileKey(activeProfile), JSON.stringify(DB));
     } catch (e) {
       toast('Storage is full. Photos stay on this device for this session only.', 'warn');
     }
     updateStorageInfo();
   }
 
-  function load() {
+  function load(slot) {
     try {
-      const raw = localStorage.getItem(STORE_KEY);
+      const raw = localStorage.getItem(profileKey(slot));
       if (!raw) return null;
       const parsed = JSON.parse(raw);
       if (!parsed || !parsed.user) return null;
@@ -391,109 +475,78 @@
   }
 
   /* --- Seed data ------------------------------------------------------- */
-  const SEED_TITLES = [
-    ['water', 'Community handpump', 'Water source'],
-    ['water', 'Village tank with tap', 'Water source'],
-    ['school', 'Zilla Parishad primary school', 'School / education'],
-    ['school', 'Anganwadi centre', 'School / education'],
-    ['health', 'Aarogya Kendra sub-centre', 'Health facility'],
-    ['health', 'Primary health centre building', 'Health facility'],
-    ['road', 'Paved village road', 'Road & transport'],
-    ['road', 'Bus stop shelter', 'Road & transport'],
-    ['shelter', 'Gram Panchayat Bhavan', 'Shelter / housing'],
-    ['shelter', 'Community hall', 'Shelter / housing'],
-    ['worship', 'Village temple', 'Place of worship'],
-    ['worship', 'Masjid with courtyard', 'Place of worship'],
-    ['market', 'Weekly haat bazaar stalls', 'Market / shop'],
-    ['market', 'Kirana shop front', 'Market / shop'],
-    ['farm', 'Canal sluice gate', 'Farm & irrigation'],
-    ['farm', 'Drip irrigation pump house', 'Farm & irrigation'],
-    ['power', 'Electricity distribution pole', 'Power & telecom'],
-    ['power', 'Mobile tower base', 'Power & telecom'],
-    ['sanitation', 'Toilet block with tank', 'Toilet / sanitation'],
-    ['waste', 'Village dustbin point', 'Waste management']
-  ];
-
   function seedStore() {
     const db = blankStore();
-    db.user = {
-      name: 'Ramesh Patil', phone: '9876543210', type: 'ngo',
-      org: 'Pratham Rural Education',
-      state: 'Maharashtra', district: 'Pune', taluka: 'Haveli',
-      village: 'Uruli Kanchan', ward: '4', pin: '412202',
-      lang: 'en-IN', upi: 'ramesh.patil@oksbi', upiVerified: true, upiNeedsCheck: false,
-      agentId: 'PRTH-MH-402', onboarded: true
-    };
-    const plan = [
-      'approved', 'approved', 'approved', 'approved', 'approved', 'approved',
-      'approved', 'approved', 'approved', 'approved', 'approved', 'approved',
-      'approved', 'approved', 'approved', 'approved', 'approved', 'approved',
-      'pending', 'pending', 'pending', 'pending',
-      'flagged', 'rejected'
-    ];
-    const now = Date.now();
-    plan.forEach((status, i) => {
-      const [kind, title, catLabel] = SEED_TITLES[i % SEED_TITLES.length];
-      const cat = CATEGORIES.find(c => c.label === catLabel);
-      const day = Math.floor(i / 3);
-      const ts = now - (day * 86400000) - (i % 3) * 3600000;
-      const gps = {
-        lat: 18.4872 + (i % 5) * 0.0031,
-        lng: 74.1331 + (i % 7) * 0.0026,
-        acc: 3 + (i % 4),
-        source: i % 6 === 0 ? 'none' : 'exif'
-      };
-      db.submissions.push({
-        id: 'JT-' + (78490 - i * 3),
-        createdAt: ts,
-        submittedAt: status === 'draft' ? null : ts + 60000,
-        reviewedAt: (status === 'approved' || status === 'rejected' || status === 'flagged') ? ts + 7200000 : null,
-        status,
-        title: title,
-        assetName: title,
-        year: (i % 4 === 0) ? '2011' : '',
-        condition: i % 3 === 0 ? 'Working' : '',
-        categories: [cat.id],
-        primaryCategory: cat.id,
-        description: title + ' in ' + db.user.village + '. Public asset used daily by village residents.',
-        photo: {
-          src: photoFor(kind, 'seed' + i, { w: 520, h: 390, q: 0.78, dark: i % 7 === 0, blur: i % 9 === 0 }),
-          w: 520, h: 390,
-          bytesIn: 2_400_000 + i * 51_000,
-          bytesOut: 240_000 + i * 900,
-          hash: 'seed' + i
-        },
-        gps: gps,
-        location: {
-          village: db.user.village, ward: db.user.ward, state: db.user.state,
-          district: db.user.district, taluka: db.user.taluka, pin: db.user.pin,
-          verified: gps.source !== 'none'
-        },
-        audit: {
-          brightness: 40 + (i % 5) * 28,
-          contrast: 18 + (i % 4) * 16,
-          sharpness: 30 + (i % 6) * 40,
-          duplicateOf: null
-        },
-        privacy: { people: i % 11 === 0, private: i % 13 === 0, sign: i % 7 === 0 },
-        rejectReason: status === 'rejected' ? REJECT_REASONS[1] : '',
-        rejectNote: status === 'rejected' ? 'Photo was taken in the evening, please reshoot in daylight.' : '',
-        replacesId: null
-      });
+    Object.assign(db.user, {
+      name: 'Demo contributor 01', agentId: 'DEMO-FIELD-1', type: 'volunteer',
+      state: 'Maharashtra', district: 'Pune', taluka: 'Haveli', village: 'Uruli Kanchan',
+      ward: '4', pin: '412202', onboarded: true
     });
-    db.log.push({
-      at: now - 86400000, by: 'Review desk', action: 'approved',
-      id: db.submissions[0].id, note: 'Auto-approved sample record'
-    });
+    db.submissions = structuredClone(window.RURALPULSE_DEMO_SUBMISSIONS || []);
     return db;
   }
 
   function initStore() {
-    DB = load();
-    if (!DB) { DB = seedStore(); save(); }
-    if (!DB.log) DB.log = [];
-    if (!DB.settings) DB.settings = { theme: 'light', simulateOffline: false, tourSeen: false };
-    if (typeof DB.settings.tourSeen === 'undefined') DB.settings.tourSeen = false;
+    activeProfile = 'demo';
+    try {
+      const slot = localStorage.getItem(ACTIVE_PROFILE_KEY);
+      if (slot === 'personal' || slot === 'legacy') {
+        const saved = load(slot);
+        if (saved) { activeProfile = slot; DB = saved; }
+      }
+    } catch (_) {}
+    DB ||= load('demo') || seedStore();
+    DB.log ||= [];
+    DB.settings ||= blankStore().settings;
+  }
+
+  function setupDestination() {
+    if (!activeProfile) return 'scr-welcome';
+    if (DB.user.onboarded) return 'scr-home';
+    return ONBOARD_SCREENS.includes(DB.user.setupScreen) ? DB.user.setupScreen : 'scr-onboard-language';
+  }
+
+  function prepareProfile() {
+    langMode = 'onboarding';
+    descLang = DB.user.lang || 'en-IN';
+    renderLanguages();
+    renderGeoSelects('base', DB.user);
+    $('#pinInput').value = DB.user.pin || '';
+    $('#wardInput').value = DB.user.ward || '4';
+    $('#nameInput').value = DB.user.name || '';
+    $('#orgInput').value = DB.user.org || '';
+    $$('input[name=ctype]').forEach(r => { r.checked = r.value === DB.user.type; });
+    $('#orgField').hidden = DB.user.type !== 'ngo';
+    $('#phoneInput').value = DB.user.phone || '';
+    $('#onboardUpi').value = DB.user.upi || '';
+    $('#otpBlock').hidden = true;
+    $('#sendOtpBtn').hidden = false;
+    $('#consentCheck').checked = false;
+    $('#guideNext').disabled = true;
+    $('#otpCode').value = '';
+    checkOtp();
+    updateContributorIdentity();
+  }
+
+  function updateContributorIdentity() {
+    $('#avatarBtn').textContent = (DB.user.name || '?').trim().split(/\s+/).map(w => w[0]).join('').slice(0, 2).toUpperCase();
+  }
+
+  function selectProfile(slot) {
+    save();
+    activeProfile = slot;
+    DB = slot ? load(slot) || (slot === 'demo' ? seedStore() : blankStore()) : blankStore();
+    DB.settings ||= blankStore().settings;
+    try { localStorage.setItem(ACTIVE_PROFILE_KEY, slot || 'welcome'); } catch (_) {}
+    histFilter = ledgerTab = 'all';
+    resetDraft();
+    save();
+    applyTheme();
+    updateNetChip();
+    prepareProfile();
+    go(setupDestination());
+    if (reviewSSE) { reviewSSE.close(); reviewSSE = null; }
+    if (DB.user.onboarded) { connectReviewStream(); pullReviewUpdates(true); }
   }
 
   /* ==================================================================
@@ -516,7 +569,7 @@
       credited: approved.length * PAY_PER_PHOTO,
       inReviewAmount: inReview.length * PAY_PER_PHOTO,
       waitingAmount: waiting.length * PAY_PER_PHOTO,
-      today: s.filter(x => isToday(x.createdAt)).length
+      approvedToday: approved.filter(x => x.reviewedAt && isToday(x.reviewedAt)).length
     };
   }
 
@@ -530,9 +583,11 @@
      6. NAVIGATION
      ================================================================== */
   const ONBOARD_SCREENS = ['scr-onboard-language', 'scr-onboard-verify', 'scr-onboard-profile',
-    'scr-onboard-place', 'scr-onboard-consent'];
+    'scr-onboard-place', 'scr-onboard-consent', 'scr-onboard-payment'];
 
   function go(screenId, opts) {
+    if (screenId !== 'scr-welcome' && !activeProfile) screenId = 'scr-welcome';
+    if (!DB.user.onboarded && screenId !== 'scr-welcome' && !ONBOARD_SCREENS.includes(screenId)) screenId = setupDestination();
     const target = document.getElementById(screenId);
     if (!target) return;
     $$('.screen').forEach(s => s.classList.remove('is-active'));
@@ -542,7 +597,21 @@
 
     const isOnboard = ONBOARD_SCREENS.indexOf(screenId) !== -1;
     const isReviewer = screenId === 'scr-reviewer';
-    $('.bottomnav').style.display = (isOnboard || isReviewer) ? 'none' : '';
+    const isWelcome = screenId === 'scr-welcome';
+    $('.bottomnav').hidden = isOnboard || isWelcome || isReviewer;
+    ['#netChip', '#avatarBtn'].forEach(selector => { $(selector).hidden = isOnboard || isWelcome; });
+    if (isWelcome) {
+      const personal = load('personal');
+      $('#personalProfileBtn').textContent = personal ? (personal.user.onboarded ? 'Open my contributor profile' : 'Resume profile setup') : 'Create contributor profile';
+      const legacy = load('legacy');
+      $('#legacyProfileBtn').hidden = !legacy;
+      if (legacy) $('#legacyProfileBtn').textContent = 'Open existing profile · ' + (legacy.user.name || 'Contributor');
+    }
+    if (isOnboard && !DB.user.onboarded) { DB.user.setupScreen = screenId; save(); }
+    if (screenId === 'scr-onboard-place') {
+      const geo = renderGeoSelects('base', DB.user);
+      $('#pinInput').value = DB.user.pin || (geo.vi.selectedOptions[0] || {}).dataset?.pin || '';
+    }
 
     $$('.navbtn[data-goto]').forEach(b => {
       if (b.dataset.goto === screenId) b.setAttribute('aria-current', 'page');
@@ -582,69 +651,36 @@
     /* dark hero — the money is the motivation, so it leads */
     $('#homeCredited').textContent = inr(s.credited);
     $('#homeInReview').textContent = inr(s.inReviewAmount);
-    $('#homePaidNote').textContent = s.approved + ' photo' + (s.approved === 1 ? '' : 's') + ' paid';
-    $('#homeWaitingNote').textContent = s.waiting + ' waiting to send';
-    $('#homeTodayChip').textContent = '+' + inr(s.today * PAY_PER_PHOTO) + ' today';
+    $('#homePaidNote').textContent = s.approved + ' photo' + (s.approved === 1 ? '' : 's') + ' approved';
+    const waiting = $('#homeWaitingNote');
+    waiting.hidden = !s.waiting;
+    waiting.textContent = s.waiting + (s.waiting === 1 ? ' photo waiting to send' : ' photos waiting to send');
+    const today = $('#homeTodayChip');
+    today.textContent = '+' + inr(s.approvedToday * PAY_PER_PHOTO) + ' today';
+    today.parentElement.hidden = !s.approvedToday;
 
-    /* quick actions */
-    const quick = $('#homeQuick');
-    quick.innerHTML = [
-      { icon: 'camera', label: 'Take photo', go: 'scr-capture' },
-      { icon: 'history', label: 'History', go: 'scr-history' },
-      { icon: 'wallet', label: 'Wallet', go: 'scr-earnings' },
-      { icon: 'flag', label: 'Village goal', go: 'scr-home' },
-      { icon: 'help', label: 'Help', go: 'scr-help' }
-    ].map(q =>
-      '<button class="qact" data-qgo="' + q.go + '" type="button">' +
-      '<span class="qact__icon">' + svgIcon(q.icon) + '</span><span>' + esc(q.label) + '</span></button>').join('');
-    $$('[data-qgo]', quick).forEach(b => b.addEventListener('click', () => {
-      if (b.dataset.qgo === 'scr-home') { scrollToGoal(); return; }
-      go(b.dataset.qgo);
-    }));
-
-    /* mapping health gauge — computed from the real records */
-    const total = Math.max(1, s.total);
-    const quality = Math.round((s.approved / total) * 100);
-    const coverage = Math.round(Math.min(100, (goalApprovedCount() / DB.target) * 100));
-    const gpsRate = Math.round((DB.submissions.filter(x => x.gps && x.gps.lat != null).length / total) * 100);
-    const speed = Math.max(20, Math.round(100 - (s.pending + s.flagged) * 4));
-    const score = Math.round((quality * 0.35 + coverage * 0.25 + gpsRate * 0.25 + speed * 0.15));
-    $('#gaugeValue').textContent = score;
-    const arc = $('#gaugeArc');
-    arc.setAttribute('stroke-dasharray', '264');
-    arc.setAttribute('stroke-dashoffset', String(264 - 264 * (score / 100)));
-    arc.style.stroke = score >= 70 ? 'var(--brand)' : score >= 45 ? '#F79009' : 'var(--danger)';
+    const decided = s.approved + s.rejected;
+    const approvalRate = decided ? Math.round(s.approved * 100 / decided) : 0;
+    $('#gaugeValue').textContent = decided ? approvalRate : '—';
+    $('#gaugeArc').setAttribute('stroke-dashoffset', String(264 * (1 - approvalRate / 100)));
     const badge = $('#homeHealthBadge');
-    badge.textContent = score >= 70 ? 'Good' : score >= 45 ? 'Needs work' : 'At risk';
-    badge.className = 'badge badge--' + (score >= 70 ? 'brand' : score >= 45 ? 'warn' : 'danger');
+    badge.textContent = decided ? decided + ' reviewed' : 'No decisions';
+    badge.className = 'badge badge--muted';
     $('#gaugeMetrics').innerHTML = [
-      { name: 'Approval rate', v: quality, c: 'var(--brand)' },
-      { name: 'Village coverage', v: coverage, c: 'var(--info)' },
-      { name: 'Photos with GPS', v: gpsRate, c: 'var(--accent)' },
-      { name: 'Review backlog', v: speed, c: s.pending > 4 ? 'var(--warn)' : 'var(--brand)' }
-    ].map(m =>
-      '<div class="metrics__row"><span class="metrics__dot" style="background:' + m.c + '"></span>' +
-      '<span class="metrics__name">' + esc(m.name) + '</span>' +
-      '<span class="metrics__val">' + m.v + '</span></div>').join('');
+      { name: 'Approved', value: s.approved, color: 'var(--card-green)' },
+      { name: 'In review', value: s.inReview, color: 'var(--info)' },
+      { name: 'Needs changes', value: s.rejected, color: 'var(--danger)' }
+    ].map(metric => '<div class="metrics__row"><span class="metrics__dot" style="background:' + metric.color + '"></span>' +
+      '<span class="metrics__name">' + metric.name + '</span><span class="metrics__val">' + metric.value + '</span></div>').join('');
 
-    /* attention card */
     const alert = $('#homeAlert');
-    const attention = s.pending + s.flagged + s.rejected;
-    if (attention > 0) {
-      alert.innerHTML =
-        '<div class="alertcard">' +
-        '<div class="alertcard__head">' +
-        '<span class="alertcard__icon">' + svgIcon('info') + '</span>' +
-        '<div class="grow"><span class="alertcard__title">' + attention + ' submission' + (attention > 1 ? 's' : '') + ' waiting</span>' +
-        '<p class="alertcard__text">' +
-        (s.rejected ? s.rejected + ' rejected photo — fix it and resend to earn the ₹10. ' : '') +
-        (s.pending + s.flagged) + ' still with a reviewer. Approval usually finishes within 2 working days.</p></div>' +
-        '</div>' +
-        '<button class="btn btn--warn btn--block" data-goto="scr-history" type="button">See what to fix <span data-icon="arrow-right"></span></button>' +
-        '</div>';
-    } else {
-      alert.innerHTML = '';
-    }
+    alert.innerHTML = s.rejected ? '<div class="alertcard"><div class="alertcard__head">' +
+      '<span class="alertcard__icon">' + svgIcon('info') + '</span><div class="grow">' +
+      '<h2 class="alertcard__title">' + s.rejected + (s.rejected === 1 ? ' photo needs changes' : ' photos need changes') + '</h2>' +
+      '<p class="alertcard__text">Open a rejected submission to see what to fix before you resend it.</p></div></div>' +
+      '<button class="btn btn--warn btn--block" id="homeFixRejected" type="button">See rejected photos ' + svgIcon('arrow-right') + '</button></div>' : '';
+    const fix = $('#homeFixRejected');
+    if (fix) fix.addEventListener('click', () => { histFilter = 'rejected'; go('scr-history'); });
 
     /* recent */
     const recent = DB.submissions.slice().sort((a, b) => b.createdAt - a.createdAt).slice(0, 4);
@@ -656,15 +692,6 @@
     bindItemRows(list);
 
     renderTicker(s);
-  }
-
-  function goalApprovedCount() {
-    return DB.submissions.filter(x => x.status === 'approved' && x.location.village === DB.user.village).length;
-  }
-
-  function scrollToGoal() {
-    const el = document.getElementById('scr-home');
-    if (el) el.scrollIntoView({ behavior: 'smooth' });
   }
 
   function renderTicker(s) {
@@ -707,7 +734,7 @@
       : x.status === 'rejected' ? inr(0)
       : inr(PAY_PER_PHOTO);
     return '<button class="item" data-sub="' + esc(x.id) + '" type="button">' +
-      '<img class="item__thumb" src="' + x.photo.src + '" alt=""/>' +
+      '<img class="item__thumb" loading="lazy" decoding="async" src="' + esc(x.photo.src) + '" alt=""/>' +
       '<span class="item__body">' +
       '<span class="item__sub">#' + esc(x.id) + ' · ' + esc(fmtDate(x.createdAt)) + '</span>' +
       '<span class="item__title">' + esc(x.assetName || cat.label) + '</span>' +
@@ -773,6 +800,13 @@
           '<span><span class="notice__title">Reason: ' + esc(x.rejectReason) + '</span>' +
           esc(x.rejectNote || '') + '</span></div>'
         : '') +
+      (x.status === 'flagged'
+        ? '<div class="notice notice--warn">' + svgIcon('flag') +
+          '<span><span class="notice__title">Sent to supervisors for another review</span>' +
+          (x.flagReason ? 'Reason: ' + esc(x.flagReason) + '. ' : '') +
+          ((x.assignedTo && x.assignedTo.length) ? 'Automatically transferred to ' + x.assignedTo.length + ' other reviewers.' : 'A supervisor will review this.') +
+          '</span></div>'
+        : '') +
       (x.privacy.people || x.privacy.private || x.privacy.sign
         ? '<div class="notice notice--warn">' + svgIcon('shield') +
           '<span><span class="notice__title">You flagged this photo</span>' +
@@ -785,11 +819,11 @@
       kv('Coordinates', x.gps.lat != null ? x.gps.lat.toFixed(5) + ', ' + x.gps.lng.toFixed(5) + ' (±' + x.gps.acc + 'm)' : 'not recorded') +
       kv('GPS source', x.gps.source === 'exif' ? 'from the photo' : x.gps.source === 'device' ? 'from this phone' : 'none — unverified') +
       kv('Description', x.description || '—') +
-      kv('Reward', x.status === 'approved' ? inr(PAY_PER_PHOTO) + ' paid' : inr(PAY_PER_PHOTO) + ' on approval');
+      kv('Reward', x.status === 'approved' ? inr(PAY_PER_PHOTO) + ' approved' : inr(PAY_PER_PHOTO) + ' on approval');
 
     const foot = $('#mdlItemFoot');
     foot.innerHTML = '';
-    if (x.status === 'rejected' || x.status === 'flagged') {
+    if (x.status === 'rejected') {
       const b = document.createElement('button');
       b.className = 'btn btn--block';
       b.innerHTML = svgIcon('camera') + '<span>Fix and resubmit</span>';
@@ -814,7 +848,7 @@
      ================================================================== */
   const LEDGER_TABS = [
     { key: 'all', label: 'All' },
-    { key: 'approved', label: 'Credited' },
+    { key: 'approved', label: 'Approved' },
     { key: 'pending', label: 'In review' },
     { key: 'waiting', label: 'Waiting' }
   ];
@@ -824,13 +858,16 @@
     const s = stats();
     $('#earnCredited').textContent = inr(s.credited);
     $('#earnPending').textContent = inr(s.inReviewAmount);
-    $('#earnApprovedNote').textContent = s.approved + ' photo' + (s.approved === 1 ? '' : 's') + ' paid';
+    $('#earnApprovedNote').textContent = s.approved + ' photo' + (s.approved === 1 ? '' : 's') + ' approved';
     $('#earnWaitingNote').textContent = s.waiting + ' waiting to send';
-    $('#upiValue').textContent = DB.user.upi || 'not set';
-    $('#upiName').textContent = DB.user.name || '—';
+    const hasUpi = !!DB.user.upi;
+    $('#upiValue').textContent = DB.user.upi || 'Not added';
+    $('#upiName').textContent = hasUpi ? DB.user.name : '—';
+    $('#earnPaymentBadge').textContent = hasUpi ? 'UPI saved' : 'Payout setup optional';
+    $('#upiActionLabel').textContent = hasUpi ? 'Change UPI ID' : 'Add UPI ID';
     const b = $('#upiBadge');
-    b.textContent = DB.user.upiNeedsCheck ? 'Re-verification needed' : (DB.user.upiVerified ? 'Verified' : 'Not verified');
-    b.className = 'badge badge--' + (DB.user.upiNeedsCheck ? 'warn' : (DB.user.upiVerified ? 'brand' : 'danger'));
+    b.textContent = hasUpi ? 'Saved for demo' : 'Not added';
+    b.className = 'badge badge--' + (hasUpi ? 'brand' : 'muted');
 
     const tabs = $('#ledgerTabs');
     tabs.className = 'seg';
@@ -851,7 +888,7 @@
       const m = STATUS_META[x.status];
       const amt = x.status === 'approved' ? '+' + inr(PAY_PER_PHOTO) : x.status === 'rejected' ? inr(0) : inr(PAY_PER_PHOTO);
       return '<div class="ledgerrow">' +
-        '<img class="ledgerrow__thumb" src="' + x.photo.src + '" alt=""/>' +
+        '<img class="ledgerrow__thumb" loading="lazy" decoding="async" src="' + esc(x.photo.src) + '" alt=""/>' +
         '<span class="grow stack" style="gap:2px">' +
         '<span class="item__title">#' + esc(x.id) + ' · ' + esc(catById(x.primaryCategory).label) + '</span>' +
         '<span class="item__sub">' + esc(x.location.village) + ' · ' + esc(fmtDate(x.createdAt)) + '</span>' +
@@ -879,7 +916,7 @@
     $('#setLastSync').textContent = DB.lastSync ? fmtDate(DB.lastSync) : 'never';
     $('#setQueue').textContent = s.waiting;
     $('#setRecords').textContent = s.total;
-    $('#themeSwitch').checked = DB.settings.theme === 'dark';
+    $('#themeSwitch').checked = theme === 'dark';
     $('#offlineSwitch').checked = !!DB.settings.simulateOffline;
     updateStorageInfo();
   }
@@ -906,7 +943,6 @@
       const l = langByCode(r.value);
       const label = $('#langNextLabel');
       if (label) label.textContent = l.name;
-      $('#langPillText').textContent = l.code.slice(0, 2).toUpperCase();
       save();
     }));
     const labelNow = $('#langNextLabel');
@@ -1518,6 +1554,7 @@
     DB.submissions.unshift(sub);
     DB.lastSync = online ? now : DB.lastSync;
     save();
+    if (online) { pushSubmissionToReview(sub).then(ok => { if (ok) pullReviewUpdates(true); }); }
 
     $('#doneId').textContent = '#' + sub.id;
     $('#doneStatus').textContent = STATUS_META[sub.status].label;
@@ -1525,7 +1562,7 @@
     $('#donePlace').textContent = [place.village, place.ward ? 'Ward ' + place.ward : ''].filter(Boolean).join(', ');
     $('#doneTitle').textContent = online ? 'Sent for review' : 'Saved on this phone';
     $('#doneMsg').textContent = online
-      ? 'A reviewer will check your photo. You get the ₹10 in your UPI account once it is approved.'
+      ? 'A reviewer will check your photo. You can track its decision and reward in History.'
       : 'You have no signal, so the photo is stored on this phone. It will be sent automatically as soon as you are back online — you do not need to do anything.';
 
     resetDraft();
@@ -1536,24 +1573,28 @@
   /* ==================================================================
      17. SYNC
      ================================================================== */
-  function syncNow(silent) {
+  async function syncNow(silent) {
     if (!isOnline()) {
       if (!silent) toast('No signal. Your photos stay safe on this phone until you are back online.', 'warn');
       return false;
     }
     const waiting = pendingQueue();
     if (!waiting.length) {
+      await pullReviewUpdates(!!silent);
       if (!silent) toast('Everything is already sent.', 'info');
       return true;
     }
-    const now = Date.now();
+    const nowTs = Date.now();
     waiting.forEach(x => {
       x.status = 'pending';
-      x.submittedAt = now;
-      x.history = (x.history || []).concat([{ st: 'pending', at: now }]);
+      x.submittedAt = nowTs;
+      x.history = (x.history || []).concat([{ st: 'pending', at: nowTs }]);
     });
-    DB.lastSync = now;
+    DB.lastSync = nowTs;
     save();
+    // push newly sent submissions to reviewer API
+    for (const x of waiting) { try { await pushSubmissionToReview(x); } catch(e){} }
+    await pullReviewUpdates(true);
     if (!silent) toast(waiting.length + ' photo' + (waiting.length > 1 ? 's' : '') + ' sent for review.');
     updateNetChip();
     if (current === 'scr-history') renderHistory();
@@ -1578,7 +1619,7 @@
     const s = stats();
     $('#rvStats').innerHTML =
       statTile('Waiting', String(s.pending + s.flagged), 'need a decision', 'warn') +
-      statTile('Approved', String(s.approved), inr(s.credited) + ' paid', 'brand') +
+      statTile('Approved', String(s.approved), inr(s.credited) + ' approved', 'brand') +
       statTile('Rejected', String(s.rejected), 'sent back', 'danger') +
       statTile('Payouts', inr(s.credited), s.approved + ' photos', 'info');
 
@@ -1678,7 +1719,7 @@
     };
     mk('btn btn--ghost', 'Flag', 'flag', () => { closeModal('mdl-inspect'); askNote('Flag for a supervisor', 'Why does this need a second look?', (note) => { decide(x, 'flagged', '', note); }); });
     mk('btn btn--danger', 'Reject', 'close', () => { closeModal('mdl-inspect'); askReject(x); });
-    mk('btn', 'Approve ' + inr(PAY_PER_PHOTO), 'check', () => { closeModal('mdl-inspect'); askNote('Approve and pay ' + inr(PAY_PER_PHOTO), 'Optional note for the contributor', (note) => { decide(x, 'approved', '', note); }); });
+    mk('btn', 'Approve ' + inr(PAY_PER_PHOTO), 'check', () => { closeModal('mdl-inspect'); askNote('Approve reward of ' + inr(PAY_PER_PHOTO), 'Optional note for the contributor', (note) => { decide(x, 'approved', '', note); }); });
 
     openModal('mdl-inspect');
     const img = $('#inspectImg');
@@ -1691,7 +1732,6 @@
     x.reviewedAt = now;
     if (action === 'approved') {
       x.rejectReason = ''; x.rejectNote = '';
-      if (DB.user.upiNeedsCheck) { DB.user.upiNeedsCheck = false; DB.user.upiVerified = true; }
     } else if (action === 'rejected') {
       x.rejectReason = reason; x.rejectNote = note || '';
     } else if (action === 'flagged') {
@@ -1699,7 +1739,7 @@
     }
     DB.log.unshift({ at: now, by: 'Review desk', action: action, id: x.id, note: note || reason || '' });
     save();
-    toast(action === 'approved' ? '#' + x.id + ' approved. ' + inr(PAY_PER_PHOTO) + ' sent to ' + DB.user.upi + '.'
+    toast(action === 'approved' ? '#' + x.id + ' approved. ' + inr(PAY_PER_PHOTO) + ' recorded as an approved reward.'
       : action === 'rejected' ? '#' + x.id + ' rejected. The contributor can now fix and resubmit.'
       : '#' + x.id + ' sent to a supervisor.');
     renderReviewer();
@@ -1787,51 +1827,71 @@
   }
 
   /* --- UPI change with re-authentication -------------------------------- */
+  function validUpi(value) { return /^[a-z0-9._-]{2,}@[a-z][a-z0-9.-]{1,}$/i.test(value); }
+
+  function saveUpi(value) {
+    DB.user.upi = value;
+    DB.user.upiVerified = false;
+    DB.user.upiNeedsCheck = false;
+    save();
+  }
+
+  function finishSetup() {
+    DB.user.onboarded = true;
+    delete DB.user.setupScreen;
+    save();
+    updateContributorIdentity();
+    go('scr-home');
+    toast('Profile ready. You can now submit your first photo.');
+    connectReviewStream();
+    pullReviewUpdates(true);
+  }
+
   function requestUpiChange() {
-    $('#mdlUpiTitle').textContent = 'Change UPI ID';
-    $('#mdlUpiBody').innerHTML =
-      '<div class="field"><label class="label" for="newUpi">New UPI ID</label>' +
-      '<input class="input" id="newUpi" type="text" placeholder="name@bank" value="' + esc(DB.user.upi || '') + '"/>' +
-      '<p class="hint">' + svgIcon('info') + '<span>Example: ramesh.patil@oksbi. The first payout to a new ID is paid only after a staff check.</span></p></div>' +
-      '<div class="field"><label class="label" for="upiPin">Your 4-digit PIN</label>' +
-      '<input class="input" id="upiPin" type="password" inputmode="numeric" maxlength="4" placeholder="4 digits"/></div>' +
-      '<div class="notice notice--warn">' + svgIcon('alert') +
-      '<span>Changing the UPI ID changes where your money goes. We ask for your PIN so nobody else can redirect your payments.</span></div>';
-    const foot = $('#mdlUpiFoot');
-    foot.innerHTML = '';
-    const cancel = document.createElement('button');
-    cancel.className = 'btn btn--ghost';
-    cancel.textContent = 'Cancel';
-    cancel.addEventListener('click', () => closeModal('mdl-upi'));
-    const ok = document.createElement('button');
-    ok.className = 'btn';
-    ok.textContent = 'Save UPI ID';
-    ok.addEventListener('click', () => {
-      const v = $('#newUpi').value.trim();
-      const pin = $('#upiPin').value.trim();
-      if (!/^[\w.\-]{2,}@[a-zA-Z]{2,}$/.test(v)) { toast('Enter a valid UPI ID such as name@bank.', 'error'); return; }
-      if (pin !== '1234') { toast('Wrong PIN.', 'error'); return; }
-      DB.user.upi = v;
-      DB.user.upiNeedsCheck = true;
-      DB.user.upiVerified = false;
-      save();
+    const existing = DB.user.upi;
+    $('#mdlUpiTitle').textContent = existing ? 'Change UPI ID' : 'Add a UPI ID';
+    $('#mdlUpiBody').innerHTML = '<form id="editUpiForm"><div class="field"><label class="label" for="newUpi">UPI ID</label>' +
+      '<input class="input" id="newUpi" type="text" maxlength="100" autocomplete="off" required placeholder="name@bank" value="' + esc(existing || '') + '"/>' +
+      '<p class="hint">Use a sample ID. This prototype records payout details without initiating payments.</p></div></form>';
+    const input = $('#newUpi');
+    input.addEventListener('input', () => input.setCustomValidity(''));
+    $('#mdlUpiFoot').innerHTML = '<button class="btn btn--ghost" id="upiCancel" type="button">Cancel</button>' +
+      '<button class="btn" type="submit" form="editUpiForm">Save UPI ID</button>';
+    $('#upiCancel').addEventListener('click', () => closeModal('mdl-upi'));
+    $('#editUpiForm').addEventListener('submit', event => {
+      event.preventDefault();
+      const value = input.value.trim();
+      if (!validUpi(value)) { input.setCustomValidity('Enter an ID in the form name@bank.'); input.reportValidity(); return; }
+      saveUpi(value);
       closeModal('mdl-upi');
-      renderEarnings();
-      toast('UPI ID updated. It will be marked verified after the first payout lands in it.');
+      if (current === 'scr-earnings') renderEarnings();
+      toast('UPI ID saved.');
     });
-    foot.appendChild(cancel); foot.appendChild(ok);
     openModal('mdl-upi');
   }
 
   /* ==================================================================
      19. THEME / NETWORK CHIPS
      ================================================================== */
+  const THEME_SESSION_KEY = 'ruralpulse_theme';
+  let theme = 'light';
+
+  function restoreTheme() {
+    try { theme = sessionStorage.getItem(THEME_SESSION_KEY) === 'dark' ? 'dark' : 'light'; } catch (_) {}
+  }
+
+  function setTheme(value) {
+    theme = value;
+    try { sessionStorage.setItem(THEME_SESSION_KEY, theme); } catch (_) {}
+    applyTheme();
+  }
+
   function applyTheme() {
-    document.documentElement.setAttribute('data-theme', DB.settings.theme);
-    const dark = DB.settings.theme === 'dark';
+    document.documentElement.setAttribute('data-theme', theme);
+    const dark = theme === 'dark';
     $('#themeSwitch').checked = dark;
     const meta = document.querySelector('meta[name=theme-color]');
-    if (meta) meta.setAttribute('content', dark ? '#0E141B' : '#0E9F6E');
+    if (meta) meta.setAttribute('content', getComputedStyle(document.documentElement).getPropertyValue('--canvas').trim());
     const rail = $('#railTheme');
     if (rail) { rail.innerHTML = svgIcon(dark ? 'sun' : 'moon'); rail.setAttribute('aria-label', dark ? 'Switch to light theme' : 'Switch to dark theme'); }
   }
@@ -1840,10 +1900,11 @@
     const chip = $('#netChip');
     const waiting = pendingQueue().length;
     const online = isOnline();
-    chip.className = 'pill pill--square' + (online ? (waiting ? ' pill--queue' : ' pill--live') : ' pill--off');
-    chip.innerHTML = svgIcon(online ? 'wifi' : 'wifi-off') +
-      '<span class="sr-only" id="netChipText">' + (online ? (waiting ? waiting + ' queued' : 'Online') : 'Offline') + '</span>';
-    chip.setAttribute('aria-label', online ? 'Online. Tap to sync.' : 'Offline. Photos are saved on this phone.');
+    const label = online ? (waiting ? waiting + ' photos waiting to sync' : 'Online') : 'Offline';
+    chip.className = 'iconbtn net-button' + (online ? (waiting ? ' pill--queue' : '') : ' pill--off');
+    chip.querySelector('[data-icon]').innerHTML = svgIcon(online ? 'wifi' : 'wifi-off');
+    $('#netChipText').textContent = label;
+    chip.setAttribute('aria-label', online ? label + '. Tap to sync.' : 'Offline. Photos are saved on this phone.');
     const rail = $('#railOffline');
     if (rail) { rail.setAttribute('aria-pressed', String(!online && DB.settings.simulateOffline)); rail.innerHTML = svgIcon('wifi-off'); }
     if (current === 'scr-review') renderReview();
@@ -1853,6 +1914,21 @@
      20. WIRING
      ================================================================== */
   function bind() {
+    $('#demoProfileBtn').addEventListener('click', () => selectProfile('demo'));
+    $('#personalProfileBtn').addEventListener('click', () => selectProfile('personal'));
+    $('#legacyProfileBtn').addEventListener('click', () => selectProfile('legacy'));
+    $('#switchContributor').addEventListener('click', () => selectProfile(null));
+    $('#settingsPaymentBtn').addEventListener('click', requestUpiChange);
+    $('#skipPayment').addEventListener('click', finishSetup);
+    const paymentInput = $('#onboardUpi');
+    paymentInput.addEventListener('input', () => paymentInput.setCustomValidity(''));
+    $('#paymentForm').addEventListener('submit', event => {
+      event.preventDefault();
+      const value = paymentInput.value.trim();
+      if (!validUpi(value)) { paymentInput.setCustomValidity('Enter an ID in the form name@bank.'); paymentInput.reportValidity(); return; }
+      saveUpi(value);
+      finishSetup();
+    });
     /* language */
     $('#langNext').addEventListener('click', () => {
       save();
@@ -1887,18 +1963,19 @@
       save();
       $('#otpBlock').hidden = false;
       $('#sendOtpBtn').hidden = true;
-      startOtpTimer();
-      const first = $('.otp-digit');
-      if (first) first.focus();
-      toast('Code sent to +91 ' + phone.value);
+      checkOtp();
+      $('#otpCode').focus();
     });
-    buildOtpInputs();
+    $('#otpCode').addEventListener('input', event => {
+      event.target.value = event.target.value.replace(/\D/g, '').slice(0, 6);
+      checkOtp();
+    });
     $('#verifyNext').addEventListener('click', () => {
-      const code = $$('.otp-digit').map(i => i.value).join('');
-      if (code.length !== 6) { toast('Enter all 6 digits.', 'warn'); return; }
+      const code = $('#otpCode').value;
+      if (phone.value.length !== 10 || code !== DEMO_OTP) { toast('Enter a 10-digit number and the demo code shown.', 'warn'); return; }
       DB.user.phone = phone.value;
       save();
-      toast('Mobile verified.');
+      toast('Demo verification complete.');
       go('scr-onboard-profile');
     });
 
@@ -1927,7 +2004,7 @@
       DB.user.ward = $('#wardInput').value.trim() || '1';
       DB.user.pin = $('#pinInput').value.trim();
       save();
-      go('scr-onboard-consent');
+      go(DB.user.onboarded ? 'scr-settings' : 'scr-onboard-consent');
     });
     $('#gpsCheckBtn').addEventListener('click', () => {
       const pill = $('#gpsStatePill');
@@ -1954,22 +2031,19 @@
     /* consent */
     $('#consentCheck').addEventListener('change', e => { $('#guideNext').disabled = !e.target.checked; });
     $('#guideNext').addEventListener('click', () => {
-      DB.user.onboarded = true;
-      save();
-      go('scr-home');
-      toast('You are ready. Submit your first photo from ' + DB.user.village + '.');
+      if (!$('#consentCheck').checked) return;
+      go(DB.user.onboarded ? 'scr-settings' : 'scr-onboard-payment');
     });
 
     /* navigation shortcuts */
     $$('[data-goto]').forEach(b => b.addEventListener('click', () => go(b.dataset.goto)));
-    $('#brandHome').addEventListener('click', () => go(DB.user.onboarded ? 'scr-home' : 'scr-onboard-language'));
+    $('#brandHome').addEventListener('click', () => { if (DB.user.onboarded) go('scr-home'); else selectProfile(null); });
+    $('#homeCapture').addEventListener('click', () => startSubmission(null));
     $('#avatarBtn').addEventListener('click', () => go('scr-settings'));
     $('#navCapture').addEventListener('click', () => startSubmission(null));
     $('#doneAgainBtn').addEventListener('click', () => startSubmission(null));
     $('#netChip').addEventListener('click', () => syncNow());
-    $('#langPill').addEventListener('click', () => { langMode = 'edit'; renderLanguages(); go('scr-onboard-language'); });
     $('#changeLangBtn').addEventListener('click', () => { langMode = 'edit'; renderLanguages(); go('scr-onboard-language'); });
-    $('#bellBtn').addEventListener('click', () => { go('scr-home'); tourStart(0); });
     $('#tourBtn').addEventListener('click', () => { go('scr-home'); tourStart(0); });
     $('#tourNext').addEventListener('click', tourNext);
     $('#tourSkip').addEventListener('click', () => tourEnd(false));
@@ -2030,19 +2104,12 @@
     $('#railReviewer').addEventListener('click', requestReviewerAccess);
     $('#rvExitBtn').addEventListener('click', () => go('scr-settings'));
     $('#rvSearch').addEventListener('input', () => renderReviewer());
-    $('#resetBtn').addEventListener('click', resetAll);
-    $('#railReset').addEventListener('click', resetAll);
+    $('#openDemoBtn').addEventListener('click', openDemoProfile);
+    $('#railReset').addEventListener('click', openDemoProfile);
 
     /* theme */
-    const toggleTheme = () => {
-      DB.settings.theme = DB.settings.theme === 'dark' ? 'light' : 'dark';
-      save(); applyTheme();
-    };
-    $('#themeSwitch').addEventListener('change', e => {
-      DB.settings.theme = e.target.checked ? 'dark' : 'light';
-      save(); applyTheme();
-    });
-    $('#railTheme').addEventListener('click', toggleTheme);
+    $('#themeSwitch').addEventListener('change', e => setTheme(e.target.checked ? 'dark' : 'light'));
+    $('#railTheme').addEventListener('click', () => setTheme(theme === 'dark' ? 'light' : 'dark'));
 
     /* offline simulation */
     const setOffline = v => {
@@ -2056,64 +2123,14 @@
     $('#offlineSwitch').addEventListener('change', e => setOffline(e.target.checked));
     $('#railOffline').addEventListener('click', () => setOffline(!DB.settings.simulateOffline));
 
-    window.addEventListener('online', () => { updateNetChip(); syncNow(true); toast('Back online. Waiting photos are being sent.'); });
+    window.addEventListener('online', () => { updateNetChip(); syncNow(true); connectReviewStream(); pullReviewUpdates(true); toast('Back online. Waiting photos are being sent.'); });
     window.addEventListener('offline', () => { updateNetChip(); toast('No signal. Photos will be saved on this phone.'); });
   }
 
-  function buildOtpInputs() {
-    const wrap = $('#otpInputs');
-    wrap.innerHTML = '';
-    for (let i = 0; i < 6; i++) {
-      const inp = document.createElement('input');
-      inp.className = 'input otp-digit mono';
-      inp.type = 'text';
-      inp.maxLength = 1;
-      inp.inputMode = 'numeric';
-      inp.setAttribute('aria-label', 'Digit ' + (i + 1) + ' of 6');
-      inp.style.textAlign = 'center';
-      inp.style.padding = '0';
-      inp.addEventListener('input', () => {
-        inp.value = inp.value.replace(/\D/g, '').slice(0, 1);
-        if (inp.value && i < 5) wrap.children[i + 1].focus();
-        checkOtp();
-      });
-      inp.addEventListener('keydown', e => {
-        if (e.key === 'Backspace' && !inp.value && i > 0) wrap.children[i - 1].focus();
-      });
-      inp.addEventListener('paste', e => {
-        const t = (e.clipboardData || window.clipboardData).getData('text').replace(/\D/g, '');
-        if (t.length) {
-          e.preventDefault();
-          for (let j = 0; j < 6 && j < t.length; j++) wrap.children[j].value = t[j];
-          checkOtp();
-        }
-      });
-      wrap.appendChild(inp);
-    }
-  }
-
   function checkOtp() {
-    const code = $$('.otp-digit').map(i => i.value).join('');
-    $('#verifyNext').disabled = code.length !== 6;
-    $('#otpHint').textContent = code.length === 6 ? 'Code complete. Tap Verify & continue.' : 'Enter the 6 digits sent by SMS.';
-  }
-
-  let otpTimer = null;
-  function startOtpTimer() {
-    let s = 30;
-    const btn = $('#resendBtn');
-    btn.disabled = true;
-    btn.textContent = 'Resend in ' + s + 's';
-    clearInterval(otpTimer);
-    otpTimer = setInterval(() => {
-      s--;
-      btn.textContent = 'Resend in ' + s + 's';
-      if (s <= 0) {
-        clearInterval(otpTimer);
-        btn.disabled = false;
-        btn.textContent = 'Resend OTP';
-      }
-    }, 1000);
+    const code = $('#otpCode').value;
+    $('#verifyNext').disabled = code !== DEMO_OTP;
+    $('#otpHint').textContent = code === DEMO_OTP ? 'Code complete. Tap Verify & continue.' : 'Use demo code ' + DEMO_OTP + '. No SMS is sent.';
   }
 
   function startSubmission(prefill) {
@@ -2127,16 +2144,7 @@
     go('scr-capture');
   }
 
-  function resetAll() {
-    localStorage.removeItem(STORE_KEY);
-    DB = seedStore();
-    save();
-    applyTheme();
-    updateNetChip();
-    renderLanguages();
-    go(DB.user.onboarded ? 'scr-home' : 'scr-onboard-language');
-    toast('Demo data reset.');
-  }
+  function openDemoProfile() { selectProfile('demo'); }
 
   /* ==================================================================
      21. GUIDED TOUR — demo of the features that matter
@@ -2150,12 +2158,12 @@
     {
       target: '.card--hero',
       title: 'Your money, always visible',
-      text: 'Total earned sits at the top because that is what you are working for. Money that is still with a reviewer is shown separately so nothing is hidden.'
+      text: 'Approved rewards appear at the top. Amounts still under review are listed separately. You can add a UPI ID in Earnings whenever you are ready.'
     },
     {
       target: '#gaugeMetrics',
-      title: 'Mapping health score',
-      text: 'One score from four real measures — approval rate, village coverage, photos with GPS and review backlog. Tap View all submissions to work on the weakest one.'
+      title: 'Review outcomes',
+      text: 'See how many photos were approved, still await review or need changes. The ring shows approvals as a share of submissions with a final decision.'
     },
     {
       target: '#homeAlert',
@@ -2243,29 +2251,15 @@
      ================================================================== */
   function boot() {
     initStore();
+    restoreTheme();
     applyTheme();
     hydrateIcons(document);
-    renderLanguages();
+    prepareProfile();
     renderGuide();
     renderFaq();
-    renderGeoSelects('base', { state: DB.user.state, district: DB.user.district, taluka: DB.user.taluka, village: DB.user.village });
-    $('#pinInput').value = DB.user.pin || '';
-    $('#wardInput').value = DB.user.ward || '';
-    $('#nameInput').value = DB.user.name || '';
-    $('#orgInput').value = DB.user.org || '';
-    $$('input[name=ctype]').forEach(r => { r.checked = r.value === DB.user.type; });
-    $('#orgField').hidden = DB.user.type !== 'ngo';
-    $('#phoneInput').value = DB.user.phone || '';
-
-    buildOtpInputs();
     bind();
-    descLang = DB.user.lang || 'en-IN';
     updateNetChip();
-
-    /* top bar identity + language */
-    const ini = (DB.user.name || '?').split(' ').map(w => w[0]).join('').slice(0, 2).toUpperCase();
-    $('#avatarBtn').textContent = ini;
-    $('#langPillText').textContent = langByCode(DB.user.lang).code.slice(0, 2).toUpperCase();
+    if (DB.user.onboarded) { connectReviewStream(); pullReviewUpdates(true); }
     const capImg = $('#capImg');
     if (capImg) capImg.src = photoFor('shelter', 'empty', { w: 520, h: 390, q: 0.75 });
     const revImg = $('#revImg');
@@ -2275,14 +2269,9 @@
        (the review desk is excluded — it is behind the staff gate).
        Read the hash BEFORE the first go(), because go() rewrites it. */
     const hash = (location.hash || '').replace('#', '');
-    if (DB.user.onboarded) { go('scr-home'); }
-    else { go('scr-onboard-language'); }
-    if (hash && hash !== 'scr-reviewer' && document.getElementById(hash)) go(hash);
+    const allowed = DB.user.onboarded && /^scr-(home|history|earnings|settings|help)$/.test(hash);
+    go(allowed ? hash : setupDestination());
 
-    /* first run: show the feature tour once, on the home screen */
-    if (DB.user.onboarded && !DB.settings.tourSeen && current === 'scr-home') {
-      setTimeout(() => tourStart(0), 700);
-    }
   }
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);

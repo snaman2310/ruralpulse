@@ -3,7 +3,7 @@
 Field data capture, review and payout prototype for AI village-asset mapping.
 
 **Open `index.html` in any browser.** Nothing is installed, nothing is fetched — the app
-runs entirely offline (no CDN, no webfont, no network calls).
+runs offline with no CDN or webfont. When the local reviewer dashboard is available, its API can sync submission decisions.
 
 ---
 
@@ -11,13 +11,10 @@ runs entirely offline (no CDN, no webfont, no network calls).
 
 | Viewport | What you get |
 | --- | --- |
-| **Phone (≤ 899 px)** | Full-bleed native app — real top bar, scrolling content, bottom tab bar, raised capture button. Safe-area insets respected. |
-| **Desktop (≥ 900 px)** | The same app rendered at **390 × 844** (iPhone 13/14 logical size), centred on a neutral canvas. |
+| **Up to 540 px** | The app fills the viewport. Header and navigation respect safe-area insets. |
+| **Above 540 px** | The app sits in a centered, full-height 540 px column. The surrounding page uses a neutral background. |
 
-**There is no fake device chrome.** The desktop preview has no mock status bar, no
-dynamic island and no home indicator, so the pixels inside the frame are exactly
-what a phone shows — the only difference is the rounded preview container around
-them. Prototype controls sit outside the frame at the bottom-right.
+Light mode opens by default in a new tab. A theme change applies to that tab and stays in place across reloads.
 
 ---
 
@@ -25,8 +22,10 @@ them. Prototype controls sit outside the frame at the bottom-right.
 
 ```
 index.html    markup + all screens
-styles.css    design tokens, layout, device frame, components
+styles.css    design tokens, responsive app column, components
 app.js        state, routing, image pipeline, review workflow
+demo-data.js  offline snapshot of Demo contributor 01 from the reviewer mapping
+demo-photos/  five shared photo files used by the demo records
 photos.js     offline "photograph" renderer (canvas → JPEG data URLs)
 dev/          test tooling (see below)
 ```
@@ -45,9 +44,9 @@ feed look like the same village.
 
 ## The screens
 
-**Contributor** — Onboarding (language → OTP → profile → base station → rules &
-consent) · Home · Capture · Location · Categories · Describe · Review · Done ·
-History · Earnings · Settings · Help
+**Contributor** — A fresh visit opens Demo contributor 01 on Home. Choose Settings → Switch contributor to create or resume a browser-local profile. Setup walks through language, demo phone verification, identity, base station, photo rules and optional UPI setup. Enter the code shown on the verification screen. No SMS is sent. UPI details can be skipped and added in Earnings or Settings. The app displays approved rewards and does not initiate payments.
+
+The demo includes 53 mapped submissions. Their reference IDs match the reviewer dashboard. Settings → Switch contributor lets you return to the demo, your new profile or your previous local profile if one exists.
 
 **Review desk** — Settings → *Review Desk* (staff code `2468`, or the briefcase
 button in the desktop rail). Inspect a photo with real per-photo checks, approve
@@ -60,17 +59,15 @@ contributor can act on.
 
 ## Guided tour
 
-On first run the app walks the user through the five things that matter — take a
-photo, your money, the mapping-health score, fixing rejections, offline mode —
-with a spotlight on each one and a card explaining it. It is replayable any time
-from the bell icon in the header or *Settings → See the feature tour*.
+The optional feature tour walks the user through five things — take a
+photo, your money, review outcomes, fixing rejections, offline mode —
+with a spotlight on each one and a card explaining it. Open it from *Settings → See the feature tour*.
 
 ---
 
 ## Layout notes
 
-- **Header** — Josh Talks logo mark + "Josh Talk AI", language pill, connection
-  chip (tap to sync), notifications, avatar.
+- **Header** — Josh Talks logo and name, connection status (tap to sync), and a profile shortcut.
 - **Footer** — `Home · History · Capture · Earnings · Settings`, with the camera
   raised above the other four as the primary action.
 - **Every screen keeps 132 px of clearance below its last element**, so the
@@ -86,9 +83,9 @@ from the bell icon in the header or *Settings → See the feature tour*.
 
 | Where | Control |
 | --- | --- |
-| Top bar | language pill, connection chip (tap to sync), notifications, avatar |
-| Desktop rail | dark theme, simulate offline, review desk, reset demo data |
-| Settings | appearance, offline simulation, sync now, language, base station, privacy notice, reset |
+| Top bar | connection status (tap to sync), profile shortcut |
+| Desktop rail | dark theme, simulate offline, review desk, open demo profile |
+| Settings | appearance, offline simulation, sync now, language, base station, privacy notice, switch contributor |
 
 ---
 
@@ -98,7 +95,7 @@ from the bell icon in the header or *Settings → See the feature tour*.
   as *Waiting to send*; it is invisible to the reviewer until it syncs. Turning
   the signal back on sends it automatically.
 - **One source of truth for every number** — credited, in-review, queue depth,
-  filter counts, the mapping-health gauge and the village goal are all derived
+  filter counts, the review outcomes are all derived
   from the records array. Nothing is hard-coded.
 - **Real image pipeline** — the picked photo is resized and re-encoded on device;
   the file shows the actual before/after size, the real pixel dimensions and the
@@ -155,7 +152,7 @@ checks.
   orange mic badge) so it stays crisp at any size and needs no image request.
   The original `josh_talks_logo.png` is in this folder if you want to swap the
   real asset in.
-- Data lives in `localStorage` under `ruralpulse.v1`. *Settings → Reset demo
+- Data lives in `localStorage` under `ruralpulse_contributor_v1`. *Settings → Reset demo
   data* restores the seeded 24 records.
 - Seeded photos are generated at first run, so the very first load takes a
   moment; after that they are cached.
