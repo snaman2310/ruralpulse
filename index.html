@@ -106,12 +106,12 @@
                 <span class="badge badge--brand" id="homeHealthBadge">No decisions</span>
               </div>
               <div class="gauge">
-                <div class="gauge__ring">
+                <div class="gauge__ring" role="img" aria-label="No review decisions yet">
                   <svg viewBox="0 0 100 100" aria-hidden="true">
                     <circle class="track" cx="50" cy="50" r="42" fill="none" stroke-width="10"/>
                     <circle class="value" id="gaugeArc" cx="50" cy="50" r="42" fill="none" stroke-width="10" stroke-dasharray="264" stroke-dashoffset="264"/>
                   </svg>
-                  <span class="gauge__num"><b id="gaugeValue">0</b><span>% approved</span></span>
+                  <span class="gauge__num" aria-hidden="true"><strong id="gaugeValue">—</strong><span>approved</span></span>
                 </div>
                 <div class="metrics" id="gaugeMetrics"></div>
               </div>
@@ -661,20 +661,22 @@
             </div>
             <h1 class="h1" id="earnTitle">Your earnings</h1>
 
-            <div class="card card--hero stack stack--sm">
-              <span class="meta" style="color:var(--hero-text-2);font-weight:800;letter-spacing:.05em;text-transform:uppercase;font-size:var(--fs-2xs)">Approved rewards</span>
-              <div class="row row--between" style="align-items:flex-end">
-                <span class="stat__value num" id="earnCredited" style="font-size:var(--fs-3xl);color:#fff">₹0</span>
-                <div class="stack stack--sm" style="align-items:flex-end;gap:1px">
-                  <span class="meta" style="color:var(--hero-text-2)">In review</span>
-                  <span style="font-size:var(--fs-lg);font-weight:800;color:#7DD3FC" id="earnPending">₹0</span>
+            <section class="card card--hero rewards-card" aria-labelledby="earnRewardsTitle">
+              <div class="rewards-card__head">
+                <h2 id="earnRewardsTitle">Approved rewards</h2>
+              </div>
+              <div class="rewards-card__totals">
+                <div class="rewards-card__total">
+                  <strong class="num" id="earnCredited">₹0</strong>
+                  <span class="rewards-card__caption" id="earnApprovedNote">0 photos approved</span>
+                </div>
+                <div class="rewards-card__review">
+                  <span class="rewards-card__caption">In review</span>
+                  <strong class="num" id="earnPending">₹0</strong>
                 </div>
               </div>
-              <div class="row row--between">
-                <span class="meta" style="color:var(--hero-text-2)" id="earnApprovedNote">0 photos approved</span>
-                <span class="meta" style="color:var(--hero-text-2)" id="earnWaitingNote">0 waiting to send</span>
-              </div>
-            </div>
+              <p class="rewards-card__waiting" id="earnWaitingNote" hidden></p>
+            </section>
 
             <div class="card stack stack--sm">
               <div class="row row--between">
@@ -766,23 +768,10 @@
             <h1 class="h1" id="helpTitle">Help &amp; FAQ</h1>
             <div class="field">
               <label class="sr-only" for="faqSearch">Search help topics</label>
-              <input class="input" id="faqSearch" type="search" placeholder="Search: payment, blurry, GPS…"/>
+              <input class="input" id="faqSearch" type="search" placeholder="Search payment, GPS, or photo tips"/>
             </div>
             <div class="stack stack--sm" id="faqList"></div>
-            <div class="card stack stack--sm">
-              <span class="eyebrow eyebrow--brand">Village coordinator</span>
-              <div class="row" style="gap:12px">
-                <div style="width:46px;height:46px;border-radius:99px;display:grid;place-items:center;background:var(--brand-soft);color:var(--brand-strong);font-weight:800">VP</div>
-                <div class="stack stack--sm">
-                  <span class="h3">Village Panchayat Coordinator</span>
-                  <span class="meta" id="coordPhone">+91 00000 00000</span>
-                </div>
-              </div>
-              <div class="btn-group btn-group--2">
-                <a class="btn btn--ghost" id="coordCall" href="tel:+910000000000"><span data-icon="phone"></span><span>Call</span></a>
-                <a class="btn btn--ghost" id="coordWa" href="https://wa.me/910000000000" rel="noopener"><span data-icon="chat"></span><span>WhatsApp</span></a>
-              </div>
-            </div>
+            <p class="card meta" id="faqEmpty" role="status" hidden>Try a different search, such as “payment”, “GPS”, or “offline”.</p>
           </section>
 
           <!-- ---------- REVIEWER ---------- -->

@@ -199,21 +199,6 @@
       do: 'empty', dont: 'people' }
   ];
 
-  const FAQS = [
-    { id: 'q1', q: 'How do I get my ₹10?', k: 'payment upi money reward payout credited',
-      a: 'A reviewer checks the photo and an approval adds ₹10 to your reward ledger. Set a sample UPI ID in Earnings to preview payout setup. This prototype does not initiate payments.' },
-    { id: 'q2', q: 'Why was my photo rejected?', k: 'reject reason blur lighting duplicate resubmit fix',
-      a: 'Open the photo in History — the reason is shown at the top. You can then tap "Fix and resubmit", correct the problem and send a new photo. The rejected photo is never paid for.' },
-    { id: 'q3', q: 'What makes a photo good enough?', k: 'quality rules light sharp complete daylight',
-      a: 'Daylight, sharp, the whole asset visible, and no faces or readable nameplates. The capture screen checks these four points on your actual photo before you send it.' },
-    { id: 'q4', q: 'The app says offline. Will my photo be lost?', k: 'offline queue internet network saved sync',
-      a: 'No. Photos taken offline are stored on the phone and sent automatically as soon as you have signal. You will see them in History as "Waiting to send" until then.' },
-    { id: 'q5', q: 'Can I photograph a private house?', k: 'privacy private home consent publish dataset gps',
-      a: 'Public buildings are fine. For a private home, get the owner permission and turn on the "private property" flag so the reviewer can decide. Photos and GPS coordinates may be published in an open dataset.' },
-    { id: 'q6', q: 'How do I change my UPI ID?', k: 'upi change bank account money payout',
-      a: 'Open Earnings and choose Add UPI ID or Change UPI ID. You can submit photos with or without payment details.' }
-  ];
-
   const REJECT_REASONS = [
     'Blurry or out of focus',
     'Too dark / poor lighting',
@@ -229,11 +214,28 @@
     queued:   { label: 'Waiting to send',    badge: 'info',   note: 'Saved on this phone, will send automatically' },
     pending:  { label: 'In review',          badge: 'warn',   note: 'A reviewer is checking this photo' },
     flagged:  { label: 'With supervisor',    badge: 'warn',   note: 'A supervisor is checking this photo' },
-    approved: { label: 'Approved',           badge: 'brand',  note: 'Paid to your UPI' },
+    approved: { label: 'Approved',           badge: 'brand',  note: 'Added to your reward ledger' },
     rejected: { label: 'Rejected',           badge: 'danger', note: 'See the reason and resubmit' }
   };
 
   const PAY_PER_PHOTO = 10;
+
+  const FAQS = [
+    { q: 'How can I take a photo that passes review?', k: 'capture camera quality rules blur blurry lighting daylight',
+      a: 'Take a clear photo in daylight. Include the whole asset, keep the camera steady, and leave out faces and readable number plates. Check the preview before you submit.' },
+    { q: 'How do I fix a rejected photo?', k: 'reject reason resubmit duplicate changes status history',
+      a: 'Open the submission in History to read the reviewer’s reason. Tap “Fix and resubmit”, take a new photo that addresses the issue, and send it for review.' },
+    { q: 'What if the photo has no GPS?', k: 'location place coordinates village permission gps',
+      a: 'While you are still at the site, tap “Use my current GPS position” on the Location step and allow location access. You can still select the correct village if GPS is unavailable.' },
+    { q: 'How do I send photos saved offline?', k: 'offline queue internet network sync waiting to send',
+      a: 'Offline photos stay on this device. When you reconnect, check History for “Waiting to send”. If photos are still waiting, go to Settings and tap “Sync now”.' },
+    { q: 'How are rewards counted?', k: 'payment money reward payout earn approval wallet',
+      a: 'Each approved photo adds ₹' + PAY_PER_PHOTO + ' to the reward ledger in Earnings. Photos marked “In review” count toward your pending amount until a reviewer decides.' },
+    { q: 'Where do I add or change my UPI ID?', k: 'payment setup bank account upi transfer payout optional skip',
+      a: 'Open Earnings and choose “Add UPI ID” or “Change UPI ID”. You can submit photos before adding payment details. Use a sample UPI ID to try the prototype, which makes no transfers.' },
+    { q: 'Can I photograph private property?', k: 'privacy consent permission house home dataset publication',
+      a: 'Ask the owner’s permission before taking a photo on private property and mark it as private in Capture. Read “Photo rules & consent” in Settings for details on how photos may be shared.' }
+  ];
 
   /* ==================================================================
      3. UTILITIES
@@ -732,7 +734,11 @@
 
     const decided = s.approved + s.rejected;
     const approvalRate = decided ? Math.round(s.approved * 100 / decided) : 0;
-    $('#gaugeValue').textContent = decided ? approvalRate : '—';
+    const rateLabel = decided ? approvalRate + '%' : '—';
+    const gaugeValue = $('#gaugeValue');
+    gaugeValue.textContent = rateLabel;
+    gaugeValue.closest('.gauge__ring').setAttribute('aria-label',
+      decided ? rateLabel + ' of reviewed photos approved' : 'No review decisions yet');
     $('#gaugeArc').setAttribute('stroke-dashoffset', String(264 * (1 - approvalRate / 100)));
     const badge = $('#homeHealthBadge');
     badge.textContent = decided ? decided + ' reviewed' : 'No decisions';
@@ -930,7 +936,9 @@
     $('#earnCredited').textContent = inr(s.credited);
     $('#earnPending').textContent = inr(s.inReviewAmount);
     $('#earnApprovedNote').textContent = s.approved + ' photo' + (s.approved === 1 ? '' : 's') + ' approved';
-    $('#earnWaitingNote').textContent = s.waiting + ' waiting to send';
+    const waiting = $('#earnWaitingNote');
+    waiting.hidden = !s.waiting;
+    waiting.textContent = s.waiting + (s.waiting === 1 ? ' photo waiting to send' : ' photos waiting to send');
     const hasUpi = !!DB.user.upi;
     $('#upiValue').textContent = DB.user.upi || 'Not added';
     $('#upiName').textContent = hasUpi ? DB.user.name : '—';
@@ -1123,24 +1131,23 @@
 
   function renderFaq() {
     const list = $('#faqList');
-    list.innerHTML = FAQS.map(f =>
-      '<div class="card" style="padding:0"><button class="row row--between" data-faq="' + f.id + '" type="button" style="width:100%;background:none;border:0;padding:14px;text-align:left;color:inherit;cursor:pointer">' +
-      '<span class="h3">' + esc(f.q) + '</span>' + svgIcon('chevron-down') + '</button>' +
-      '<div id="faq-' + f.id + '" class="stack stack--sm" hidden style="padding:0 14px 14px">' +
-      '<p class="lead">' + esc(f.a) + '</p></div></div>').join('');
-    $$('[data-faq]').forEach(b => b.addEventListener('click', () => {
-      const c = $('#faq-' + b.dataset.faq);
-      const open = !c.hasAttribute('hidden');
-      c.toggleAttribute('hidden', open);
-      b.querySelector('svg').style.transform = open ? '' : 'rotate(180deg)';
-    }));
+    list.innerHTML = FAQS.map(topic =>
+      '<details class="card faq"><summary class="faq__summary"><span>' + esc(topic.q) + '</span>' +
+      '<span class="faq__chevron" aria-hidden="true">' + svgIcon('chevron-down') + '</span></summary>' +
+      '<p class="faq__answer">' + esc(topic.a) + '</p></details>').join('');
+
     const search = $('#faqSearch');
+    const empty = $('#faqEmpty');
     search.addEventListener('input', () => {
-      const q = search.value.trim().toLowerCase();
-      $$('#faqList > .card').forEach(card => {
-        const hit = card.textContent.toLowerCase().includes(q);
-        card.style.display = hit ? '' : 'none';
+      const terms = search.value.toLowerCase().trim().split(/\s+/).filter(Boolean);
+      let visible = 0;
+      FAQS.forEach((topic, index) => {
+        const text = [topic.q, topic.k, topic.a].join(' ').toLowerCase();
+        const matches = terms.every(term => text.includes(term));
+        list.children[index].hidden = !matches;
+        if (matches) visible++;
       });
+      empty.hidden = visible > 0;
     });
   }
 
