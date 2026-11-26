@@ -12,7 +12,7 @@ runs offline with no CDN or webfont. When the local reviewer dashboard is availa
 | Viewport | What you get |
 | --- | --- |
 | **Up to 540 px** | The app fills the viewport. Header and navigation respect safe-area insets. |
-| **Above 540 px** | The app sits in a centered, full-height 540 px column. The surrounding page uses a neutral background. |
+| **Above 540 px** | The app sits in a centered, full-height 430 px column. The surrounding page uses a neutral background. |
 
 Light mode opens by default in a new tab. A theme change applies to that tab and stays in place across reloads.
 
