@@ -292,16 +292,18 @@
     if (!m) return;
     lastFocus = document.activeElement;
     m.classList.add('is-open');
+    recordModal(id);
     const focusable = m.querySelector('button, input, select, textarea, a[href]');
     if (focusable) focusable.focus();
     document.body.style.overflow = 'hidden';
   }
-  function closeModal(id) {
+  function closeModal(id, keepHistoryEntry = false) {
     const m = document.getElementById(id);
-    if (!m) return;
+    if (!m?.classList.contains('is-open')) return;
     m.classList.remove('is-open');
     document.body.style.overflow = '';
-    if (lastFocus && lastFocus.focus) lastFocus.focus();
+    if (lastFocus && lastFocus.isConnected) lastFocus.focus({ preventScroll: true });
+    if (!keepHistoryEntry && currentRoute()?.modal === id) history.back();
   }
   document.addEventListener('keydown', e => {
     if (e.key === 'Escape') {
@@ -313,7 +315,7 @@
     const closer = e.target.closest('[data-close]');
     if (closer) { closeModal(closer.dataset.close); return; }
     const back = e.target.closest('[data-back]');
-    if (back) { go(back.dataset.back); return; }
+    if (back) { goBack(back.dataset.back); return; }
     const goto = e.target.closest('[data-goto]');
     if (goto) { go(goto.dataset.goto); }
   });
@@ -532,7 +534,7 @@
     $('#avatarBtn').textContent = (DB.user.name || '?').trim().split(/\s+/).map(w => w[0]).join('').slice(0, 2).toUpperCase();
   }
 
-  function selectProfile(slot) {
+  function selectProfile(slot, opts = {}) {
     save();
     activeProfile = slot;
     DB = slot ? load(slot) || (slot === 'demo' ? seedStore() : blankStore()) : blankStore();
@@ -544,7 +546,7 @@
     applyTheme();
     updateNetChip();
     prepareProfile();
-    go(setupDestination());
+    go(opts.screen || setupDestination(), opts);
     if (reviewSSE) { reviewSSE.close(); reviewSSE = null; }
     if (DB.user.onboarded) { connectReviewStream(); pullReviewUpdates(true); }
   }
@@ -585,15 +587,82 @@
   const ONBOARD_SCREENS = ['scr-onboard-language', 'scr-onboard-verify', 'scr-onboard-profile',
     'scr-onboard-place', 'scr-onboard-consent', 'scr-onboard-payment'];
 
-  function go(screenId, opts) {
+  const DRAFT_SCREENS = ['scr-capture', 'scr-location', 'scr-categories', 'scr-describe', 'scr-review'];
+  const navigationKey = history.state?.ruralPulse?.key || String(Date.now());
+  let draftVersion = String(Date.now());
+
+  function currentRoute() {
+    const route = history.state?.ruralPulse;
+    return route?.key === navigationKey ? route : null;
+  }
+
+  function writeRoute(route, method) {
+    try { history[method]({ ruralPulse: route }, '', '#' + route.screen); } catch (_) {}
+  }
+
+  function recordModal(id) {
+    const route = currentRoute();
+    if (!route || route.modal === id) return;
+    if (route.modal) { writeRoute({ ...route, modal: id }, 'replaceState'); return; }
+    writeRoute({ ...route, depth: route.depth + 1, previous: route.screen, modal: id }, 'pushState');
+  }
+
+  function fallbackBack() {
+    if (current === 'scr-home') return null;
+    if (current === 'scr-welcome') return 'scr-home';
+    const step = ONBOARD_SCREENS.indexOf(current);
+    if (step >= 0) return DB.user.onboarded ? 'scr-settings' : ONBOARD_SCREENS[step - 1] || 'scr-welcome';
+    return 'scr-home';
+  }
+
+  function goBack(expectedScreen) {
+    const route = currentRoute();
+    if (route?.depth > 0 && (!expectedScreen || route.previous === expectedScreen)) { history.back(); return; }
+    const fallback = expectedScreen || fallbackBack();
+    if (!fallback) return;
+    if (fallback === 'scr-welcome') selectProfile(null, { replace: true });
+    else if (current === 'scr-welcome') selectProfile('demo', { replace: true });
+    else go(fallback, { replace: true });
+  }
+
+  function restoreRoute() {
+    const route = currentRoute();
+    const modal = $('.modal.is-open');
+    if (modal) closeModal(modal.id, true);
+    if (tourActive) tourEnd(false);
+    const opts = { replace: true, screen: route?.screen };
+    if (!route) { go(setupDestination(), opts); return; }
+    if (route.profile !== activeProfile) { selectProfile(route.profile, opts); return; }
+    if (route.modal && route.screen === current) {
+      // Forward navigation lands on the parent screen; transient forms stay closed.
+      writeRoute({ ...route, modal: null }, 'replaceState');
+      return;
+    }
+    let screen = route.screen;
+    if ((DRAFT_SCREENS.includes(screen) && route.draft !== draftVersion) || (route.setup && DB.user.onboarded && ONBOARD_SCREENS.includes(screen))) {
+      screen = setupDestination();
+    }
+    go(screen, opts);
+  }
+
+  function go(screenId, opts = {}) {
     if (screenId !== 'scr-welcome' && !activeProfile) screenId = 'scr-welcome';
     if (!DB.user.onboarded && screenId !== 'scr-welcome' && !ONBOARD_SCREENS.includes(screenId)) screenId = setupDestination();
     const target = document.getElementById(screenId);
-    if (!target) return;
+    if (!target?.classList.contains('screen')) return;
+    const previous = currentRoute();
+    const push = previous && !opts.replace && !previous.modal && (previous.screen !== screenId || previous.profile !== activeProfile);
+    const route = {
+      key: navigationKey, screen: screenId, profile: activeProfile,
+      previous: push ? current : previous?.previous || null,
+      depth: (previous?.depth || 0) + (push ? 1 : 0),
+      draft: draftVersion, setup: !DB.user.onboarded, modal: null
+    };
+    writeRoute(route, push ? 'pushState' : 'replaceState');
     $$('.screen').forEach(s => s.classList.remove('is-active'));
     target.classList.add('is-active');
     current = screenId;
-    try { history.replaceState(null, '', '#' + screenId); } catch (e) { }
+    $('#headerBack').hidden = current === 'scr-home' || !(route.depth || fallbackBack());
 
     const isOnboard = ONBOARD_SCREENS.indexOf(screenId) !== -1;
     const isReviewer = screenId === 'scr-reviewer';
@@ -608,6 +677,10 @@
       if (legacy) $('#legacyProfileBtn').textContent = 'Open existing profile · ' + (legacy.user.name || 'Contributor');
     }
     if (isOnboard && !DB.user.onboarded) { DB.user.setupScreen = screenId; save(); }
+    if (screenId === 'scr-onboard-language') {
+      langMode = DB.user.onboarded ? 'edit' : 'onboarding';
+      renderLanguages();
+    }
     if (screenId === 'scr-onboard-place') {
       const geo = renderGeoSelects('base', DB.user);
       $('#pinInput').value = DB.user.pin || (geo.vi.selectedOptions[0] || {}).dataset?.pin || '';
@@ -617,9 +690,6 @@
       if (b.dataset.goto === screenId) b.setAttribute('aria-current', 'page');
       else b.removeAttribute('aria-current');
     });
-
-    const view = $('#view');
-    view.scrollTo({ top: 0, behavior: 'auto' });
 
     if (!isOnboard) renderAll(screenId);
     if (isReviewer) renderReviewer();
@@ -632,7 +702,8 @@
     if (screenId === 'scr-categories') renderCategories();
     if (screenId === 'scr-describe') renderDescribe();
     if (screenId === 'scr-review') renderReview();
-    if (opts && opts.focus) { const el = $(opts.focus); if (el) el.focus(); }
+    $('#view').scrollTop = 0;
+    if (opts.focus) $(opts.focus)?.focus({ preventScroll: true });
   }
 
   let current = 'scr-home';
@@ -827,7 +898,7 @@
       const b = document.createElement('button');
       b.className = 'btn btn--block';
       b.innerHTML = svgIcon('camera') + '<span>Fix and resubmit</span>';
-      b.addEventListener('click', () => { closeModal('mdl-item'); startSubmission(x); });
+      b.addEventListener('click', () => { closeModal('mdl-item', true); startSubmission(x); });
       foot.appendChild(b);
     } else {
       const b = document.createElement('button');
@@ -1089,6 +1160,7 @@
   };
 
   function resetDraft(prefill) {
+    draftVersion += 'x';
     draft.photo = null; draft.audit = null; draft.gps = null;
     draft.locMode = 'home';
     draft.categories = []; draft.assetName = ''; draft.year = ''; draft.condition = ''; draft.description = '';
@@ -1566,7 +1638,7 @@
       : 'You have no signal, so the photo is stored on this phone. It will be sent automatically as soon as you are back online — you do not need to do anything.';
 
     resetDraft();
-    go('scr-done');
+    go('scr-done', { replace: true });
     toast(online ? 'Submitted. Reference #' + sub.id : 'Saved on this phone. It will send when you have signal.');
   }
 
@@ -1717,9 +1789,9 @@
       b.addEventListener('click', fn);
       foot.appendChild(b);
     };
-    mk('btn btn--ghost', 'Flag', 'flag', () => { closeModal('mdl-inspect'); askNote('Flag for a supervisor', 'Why does this need a second look?', (note) => { decide(x, 'flagged', '', note); }); });
-    mk('btn btn--danger', 'Reject', 'close', () => { closeModal('mdl-inspect'); askReject(x); });
-    mk('btn', 'Approve ' + inr(PAY_PER_PHOTO), 'check', () => { closeModal('mdl-inspect'); askNote('Approve reward of ' + inr(PAY_PER_PHOTO), 'Optional note for the contributor', (note) => { decide(x, 'approved', '', note); }); });
+    mk('btn btn--ghost', 'Flag', 'flag', () => { closeModal('mdl-inspect', true); askNote('Flag for a supervisor', 'Why does this need a second look?', (note) => { decide(x, 'flagged', '', note); }); });
+    mk('btn btn--danger', 'Reject', 'close', () => { closeModal('mdl-inspect', true); askReject(x); });
+    mk('btn', 'Approve ' + inr(PAY_PER_PHOTO), 'check', () => { closeModal('mdl-inspect', true); askNote('Approve reward of ' + inr(PAY_PER_PHOTO), 'Optional note for the contributor', (note) => { decide(x, 'approved', '', note); }); });
 
     openModal('mdl-inspect');
     const img = $('#inspectImg');
@@ -1817,7 +1889,7 @@
     ok.textContent = 'Open desk';
     ok.addEventListener('click', () => {
       const v = $('#staffCodeInput').value.trim();
-      if (v === '2468') { closeModal('mdl-pin'); go('scr-reviewer'); }
+      if (v === '2468') { closeModal('mdl-pin', true); go('scr-reviewer'); }
       else { toast('Wrong staff code.', 'error'); }
     });
     foot.appendChild(cancel); foot.appendChild(ok);
@@ -2036,7 +2108,8 @@
     });
 
     /* navigation shortcuts */
-    $$('[data-goto]').forEach(b => b.addEventListener('click', () => go(b.dataset.goto)));
+    $('#headerBack').addEventListener('click', () => goBack());
+    window.addEventListener('popstate', restoreRoute);
     $('#brandHome').addEventListener('click', () => { if (DB.user.onboarded) go('scr-home'); else selectProfile(null); });
     $('#homeCapture').addEventListener('click', () => startSubmission(null));
     $('#avatarBtn').addEventListener('click', () => go('scr-settings'));
@@ -2102,7 +2175,7 @@
     $('#setSyncBtn').addEventListener('click', () => syncNow());
     $('#openReviewerBtn').addEventListener('click', requestReviewerAccess);
     $('#railReviewer').addEventListener('click', requestReviewerAccess);
-    $('#rvExitBtn').addEventListener('click', () => go('scr-settings'));
+    $('#rvExitBtn').addEventListener('click', () => goBack());
     $('#rvSearch').addEventListener('input', () => renderReviewer());
     $('#openDemoBtn').addEventListener('click', openDemoProfile);
     $('#railReset').addEventListener('click', openDemoProfile);
@@ -2250,6 +2323,7 @@
      22. BOOT
      ================================================================== */
   function boot() {
+    if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
     initStore();
     restoreTheme();
     applyTheme();
@@ -2270,7 +2344,7 @@
        Read the hash BEFORE the first go(), because go() rewrites it. */
     const hash = (location.hash || '').replace('#', '');
     const allowed = DB.user.onboarded && /^scr-(home|history|earnings|settings|help)$/.test(hash);
-    go(allowed ? hash : setupDestination());
+    go(allowed ? hash : setupDestination(), { replace: true });
 
   }
 

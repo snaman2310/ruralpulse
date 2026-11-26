@@ -66,20 +66,20 @@
   --shadow-lg: 0 24px 56px rgba(16, 24, 40, .16);
   --shadow-fab: 0 10px 24px rgba(11, 35, 66, .27);
 
-  --tap: 46px;
+  --tap: 44px;
 
   --fs-2xs: 13px;
   --fs-xs:  14px;
-  --fs-sm:  15px;
-  --fs-md:  16px;
+  --fs-sm:  14px;
+  --fs-md:  15px;
   --fs-lg:  19px;
-  --fs-xl:  23px;
-  --fs-2xl: 29px;
-  --fs-3xl: 35px;
+  --fs-xl:  21px;
+  --fs-2xl: 25px;
+  --fs-3xl: 31px;
 
-  --gap:   14px;
+  --gap:   12px;
   --gap-lg: 18px;
-  --pad:   16px;
+  --pad:   14px;
 
   --font: "Inter", "Segoe UI", "Noto Sans", "Noto Sans Devanagari", "Nirmala UI",
           "Kohinoor Devanagari", "Noto Sans Tamil", "Noto Sans Telugu",
@@ -205,7 +205,7 @@ img { max-width: 100%; display: block; }
   padding-top: env(safe-area-inset-top, 0px);
   position: relative; z-index: 20;
 }
-.topbar__row { display: flex; align-items: center; gap: 12px; padding: 8px 16px; min-height: 60px; }
+.topbar__row { display: flex; align-items: center; gap: 8px; padding: 5px 14px; min-height: 54px; }
 .brand { display: flex; align-items: center; gap: 9px; margin-inline-end: auto; min-height: var(--tap); min-width: 0; border: 0; background: transparent; padding: 0; text-align: left; }
 .brand__mark { width: 36px; height: 30px; flex: none; object-fit: contain; object-position: center; }
 .brand__text { display: flex; flex-direction: column; line-height: 1.15; min-width: 0; }
@@ -233,6 +233,8 @@ img { max-width: 100%; display: block; }
 .iconbtn:active { transform: scale(.94); }
 .iconbtn svg { width: 21px; height: 21px; }
 .topbar__row .iconbtn { width: 44px; height: 44px; border-radius: var(--radius-sm); }
+.topbar__row .header-back { background: transparent; border-color: transparent; }
+.header-back > span { display: grid; place-items: center; }
 .net-button [data-icon] { display: grid; place-items: center; }
 .iconbtn--avatar { background: var(--brand-soft); border-color: var(--brand-line); color: var(--brand-strong); font-weight: 800; font-size: var(--fs-2xs); }
 
@@ -253,8 +255,8 @@ img { max-width: 100%; display: block; }
    5. VIEW
    --------------------------------------------------------------- */
 .view {
-  flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior-y: contain;
-  padding: 14px 14px 132px; scroll-padding-bottom: 132px; scroll-behavior: smooth;
+  flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior-y: contain; overflow-anchor: none;
+  padding: 22px 14px 100px; scroll-padding: 22px 0 100px;
 }
 .view:focus { outline: none; }
 .screen { display: none; flex-direction: column; gap: var(--gap); animation: rise .22s ease both; }
@@ -544,8 +546,8 @@ button.stat { cursor: pointer; width: 100%; }
 .photo__bar .iconbtn:hover { background: rgba(8,12,16,.78); }
 
 /* score gauge */
-.gauge { display: flex; align-items: center; gap: 18px; }
-.gauge__ring { position: relative; width: 92px; height: 92px; flex: none; }
+.gauge { display: flex; align-items: center; gap: 14px; }
+.gauge__ring { position: relative; width: 78px; height: 78px; flex: none; }
 .gauge__ring svg { width: 100%; height: 100%; transform: rotate(-90deg); }
 .gauge__ring .track { stroke: var(--surface-3); }
 .gauge__ring .value { stroke: var(--card-green); stroke-linecap: round; transition: stroke-dashoffset .6s ease; }
@@ -557,7 +559,7 @@ button.stat { cursor: pointer; width: 100%; }
 .gauge__num b { font-size: var(--fs-xl); font-weight: 800; letter-spacing: -.03em; line-height: 1.05; }
 .gauge__num span { font-size: var(--fs-2xs); color: var(--text-3); line-height: 1.2; margin-top: 1px; }
 .metrics { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; }
-.metrics__row { display: flex; align-items: center; gap: 9px; padding: 7px 0; border-top: 1px solid var(--line); font-size: var(--fs-2xs); }
+.metrics__row { display: flex; align-items: center; gap: 8px; padding: 5px 0; border-top: 1px solid var(--line); font-size: var(--fs-2xs); }
 .metrics__row:first-child { border-top: 0; }
 .metrics__dot { width: 8px; height: 8px; border-radius: 99px; flex: none; }
 .metrics__name { color: var(--text-2); font-weight: 700; flex: 1; }
@@ -567,15 +569,15 @@ button.stat { cursor: pointer; width: 100%; }
 .rewards-card {
   --rewards-muted: #C0CBD9; --rewards-review: #A5D5FF;
   --rewards-positive: #87E7BE; --rewards-divider: #FFFFFF24;
-  padding: clamp(16px, 4vw, 22px);
+  padding: 14px 16px;
 }
 .rewards-card__head, .rewards-card__totals { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
 .rewards-card__head h2 { color: var(--rewards-muted); font-size: var(--fs-xs); font-weight: 650; }
 .rewards-card__today { display: inline-flex; align-items: center; gap: 5px; color: var(--rewards-positive); font-size: var(--fs-2xs); font-weight: 650; }
 .rewards-card__today svg { width: 15px; height: 15px; flex: none; }
-.rewards-card__totals { align-items: end; margin-top: 12px; }
+.rewards-card__totals { align-items: end; margin-top: 8px; }
 .rewards-card__total, .rewards-card__review { display: grid; gap: 4px; min-width: 0; }
-.rewards-card__total strong { font-size: clamp(30px, 8vw, 40px); line-height: 1.05; letter-spacing: -.04em; overflow-wrap: anywhere; }
+.rewards-card__total strong { font-size: clamp(27px, 7vw, 32px); line-height: 1.05; letter-spacing: -.04em; overflow-wrap: anywhere; }
 .rewards-card__review { text-align: right; flex: 0 0 auto; }
 .rewards-card__review strong { color: var(--rewards-review); font-size: var(--fs-lg); line-height: 1.12; }
 .rewards-card__caption, .rewards-card__waiting { color: var(--rewards-muted); font-size: var(--fs-2xs); }
@@ -595,6 +597,9 @@ html[data-theme="dark"] .navbtn[aria-current="page"] { color: #A5E7D3; }
 .home-actions .btn { padding-inline: 8px; min-width: 0; }
 .home-location-icon { width: 16px; height: 16px; color: var(--brand-strong); flex: none; }
 #homeTitle { font-weight: 700; }
+#scr-home { gap: 11px; }
+#scr-home .card, #scr-home .alertcard { border-radius: 16px; }
+#scr-home .eyebrow { font-size: 12px; }
 #scr-home .h3, .home-actions .btn, .alertcard .btn { font-weight: 650; }
 html[data-theme="dark"] .alertcard__icon { color: #28180C; }
 html[data-theme="dark"] .alertcard .btn--warn { background: #FDB02214; color: #FFD18A; border-color: var(--warn-line); }
@@ -602,13 +607,13 @@ html[data-theme="dark"] .alertcard .btn--warn { background: #FDB02214; color: #F
 
 /* alert card */
 .alertcard {
-  border-radius: var(--radius-lg); padding: 16px;
+  border-radius: var(--radius-lg); padding: 12px;
   background: var(--warn-soft); border: 1px solid var(--warn-line);
   display: flex; flex-direction: column; gap: 10px;
 }
 .alertcard__head { display: flex; align-items: flex-start; gap: 11px; }
-.alertcard__icon { width: 34px; height: 34px; border-radius: 11px; display: grid; place-items: center; background: var(--warn); color: #fff; flex: none; }
-.alertcard__icon svg { width: 19px; height: 19px; }
+.alertcard__icon { width: 28px; height: 28px; border-radius: 8px; display: grid; place-items: center; background: var(--warn); color: #fff; flex: none; }
+.alertcard__icon svg { width: 16px; height: 16px; }
 .alertcard__title { font-size: var(--fs-md); font-weight: 700; letter-spacing: -.02em; }
 .alertcard__text { font-size: var(--fs-2xs); color: var(--text-2); }
 
@@ -620,30 +625,30 @@ html[data-theme="dark"] .alertcard .btn--warn { background: #FDB02214; color: #F
   border-top: 1px solid var(--line);
   padding-bottom: env(safe-area-inset-bottom, 0px);
 }
-.bottomnav__row { display: grid; grid-template-columns: repeat(5, 1fr); align-items: center; padding: 7px 6px 9px; }
+.bottomnav__row { display: grid; grid-template-columns: repeat(5, 1fr); align-items: center; padding: 5px 6px 7px; }
 .navbtn {
   display: flex; flex-direction: column; align-items: center; justify-content: flex-start;
   gap: 3px; min-height: var(--tap); padding: 4px 2px 0;
   border: 0; background: transparent;
   color: var(--text-3); font-size: var(--fs-2xs); font-weight: 700; border-radius: 12px;
 }
-.navbtn svg { width: 22px; height: 22px; }
+.navbtn svg { width: 19px; height: 19px; }
 .navbtn:hover { color: var(--text-2); }
 .navbtn[aria-current="page"] { color: var(--brand-strong); }
 
 /* the raised centre capture button */
 .navbtn--capture { position: relative; justify-content: flex-start; padding-top: 0; color: var(--brand-strong); }
 .navbtn__camera {
-  width: 54px; height: 54px; border-radius: 99px; margin-top: -22px;
+  width: 48px; height: 48px; border-radius: 99px; margin-top: -17px;
   display: grid; place-items: center;
   background: var(--capture-bg);
   color: var(--capture-ink); border: 4px solid var(--surface);
   box-shadow: 0 8px 18px rgba(11, 35, 66, .34);
   transition: transform .14s ease;
 }
-.navbtn__camera svg { width: 24px; height: 24px; }
+.navbtn__camera svg { width: 21px; height: 21px; }
 .navbtn--capture:active .navbtn__camera { transform: scale(.92); }
-.navbtn__caplabel { margin-top: 4px; font-weight: 800; }
+.navbtn__caplabel { margin-top: 1px; font-weight: 700; }
 
 /* ---------------------------------------------------------------
    8b. GUIDED TOUR
